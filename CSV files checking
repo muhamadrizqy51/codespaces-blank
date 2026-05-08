@@ -1,0 +1,62 @@
+import pandas as pd
+import numpy as np
+
+# ===========================================
+# Load CSV (pakai ; ) and Change Accordingly
+# ===========================================
+df = pd.read_csv('data_pls.csv', sep=';')
+
+# Strip spasi di nama kolom (PENTING!)
+df.columns = df.columns.str.strip()
+
+print("Kolom yang tersedia:")
+print(df.columns.tolist())
+
+# =========================
+# Define Y (Change Accordingly
+# =========================
+Y_cols = [
+    'Sistolik', 'Diastolik', 'MAP', 'HR',
+    'LVMI', 'EF', 'FS',
+    'LVPWd', 'IVSd', 'LVIDd',
+    'LVPWs', 'IVSs', 'RWT',
+    'IVSd+LVWPd',
+    'E Wave', 'A Wave', 'E/A Ratio',
+    'ExTest'
+]
+
+# =========================
+# Define X (Change accordingly)
+# =========================
+X_cols = [
+    'BNP', 'Sodium', 'CalTot',
+    'CaCyst', 'CaMit',
+    'mtDNA', 'SDH',
+    'BNP mRNA', 'TGF mRNA',
+    'PINK mRNA',
+    'DRP1 mRNA', 'PGC1A mRNA',
+    'TFAM mRNA',
+    'SERCA2A mRNA', 'Ryr mRNA',
+    'HIF1A mRNA', 'BAX mRNA','BCL2 mRNA','Bax/Bcl2','Casp3 mRNA','p53 mRNA'
+]
+
+# =========================
+# Check missing columns
+# =========================
+missing_X = [c for c in X_cols if c not in df.columns]
+missing_Y = [c for c in Y_cols if c not in df.columns]
+
+print("Missing X columns:", missing_X)
+print("Missing Y columns:", missing_Y)
+
+# =========================
+# Extract matrices
+# =========================
+X = df[X_cols].values
+Y = df[Y_cols].values
+
+print("Shape X:", X.shape)
+print("Shape Y:", Y.shape)
+
+# Optional: simpan Group untuk plotting / interpretasi
+groups = df['Group'].values

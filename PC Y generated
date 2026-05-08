@@ -1,0 +1,88 @@
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import ipywidgets as widgets
+from IPython.display import display
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+
+# ==========================================
+# GROUP
+# ==========================================
+groups_array = np.array(df['Group'])
+
+# Numeric Data Acquisition in Coloumn
+numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
+
+# ==========================================
+# FUNCTION PCA Y variables
+# ==========================================
+def run_pca_phenotype(selected_cols):
+
+    if len(selected_cols) < 2:
+        print("⚠ Pilih minimal 2 variabel phenotype")
+        return
+
+    X_pheno = df[selected_cols].copy()
+    X_pheno = X_pheno.fillna(X_pheno.median())
+
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(X_pheno)
+
+    pca = PCA(n_components=2)
+    PC_scores = pca.fit_transform(X_scaled)
+
+    var_exp = pca.explained_variance_ratio_
+
+    plt.figure(figsize=(7,6))
+
+    colors = ['#1f77b4','#d62728','#2ca02c','#9467bd','#ff7f0e']
+
+    for i, g in enumerate(np.unique(groups_array)):
+        idx = groups_array == g
+
+        plt.scatter(PC_scores[idx,0],
+                    PC_scores[idx,1],
+                    label=f'{g} (n={sum(idx)})',
+                    s=90,
+                    alpha=0.8,
+                    color=colors[i % len(colors)])
+
+        # Centroid
+        plt.scatter(np.mean(PC_scores[idx,0]),
+                    np.mean(PC_scores[idx,1]),
+                    marker='X',
+                    s=250,
+                    color=colors[i % len(colors)],
+                    edgecolor='white',
+                    linewidth=2)
+
+    plt.axhline(0, linestyle='--', alpha=0.6)
+    plt.axvline(0, linestyle='--', alpha=0.6)
+
+    plt.xlabel(f'PC1 ({var_exp[0]*100:.1f}%)')
+    plt.ylabel(f'PC2 ({var_exp[1]*100:.1f}%)')
+
+    plt.title('PCA Score Plot (Phenotype Separation)')
+    plt.legend()
+    plt.grid(alpha=0.3)
+    plt.show()
+
+
+# ==========================================
+# TOGGLE WIDGET
+# ==========================================
+phenotype_selector = widgets.SelectMultiple(
+    options=numeric_cols,
+    description='Phenotype',
+    rows=10
+)
+
+run_button_pheno = widgets.Button(description="Run Phenotype PCA 🔥")
+
+def on_button_clicked_pheno(b):
+    run_pca_phenotype(list(phenotype_selector.value))
+
+run_button_pheno.on_click(on_button_clicked_pheno)
+
+display(phenotype_selector, run_button_pheno)

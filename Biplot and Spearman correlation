@@ -1,0 +1,195 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.preprocessing import StandardScaler
+import ipywidgets as widgets
+from IPython.display import display
+
+# ==========================================
+# LOAD DATA
+# ==========================================
+df = pd.read_csv('data_pls.csv', sep=';')
+df.columns = df.columns.str.strip()
+
+# ==========================================
+# 1️⃣ PLS BIPLOT
+# ==========================================
+def plot_pls_biplot(model, X_df, Y_df):
+
+    x_loadings = model.x_loadings_
+    y_loadings = model.y_loadings_
+
+    # Jika cuma 1 komponen → hindari error
+    if x_loadings.shape[1] < 2:
+        print("⚠ Minimal butuh 2 komponen untuk biplot")
+        return
+
+    plt.figure(figsize=(10, 10))
+
+    # Plot X (Molecular)
+    plt.scatter(x_loadings[:, 0], x_loadings[:, 1],
+                c='blue', alpha=0.3, label='Molecular (X)')
+
+    for i, txt in enumerate(X_df.columns):
+        plt.annotate(txt,
+                     (x_loadings[i, 0], x_loadings[i, 1]),
+                     color='blue',
+                     fontsize=9,
+                     alpha=0.8,
+                     weight='bold')
+
+    # Plot Y (Phenotype)
+    plt.scatter(y_loadings[:, 0], y_loadings[:, 1],
+                c='red', alpha=0.3, label='Phenotype (Y)')
+
+    for i, txt in enumerate(Y_df.columns):
+        plt.arrow(0, 0,
+                  y_loadings[i, 0], y_loadings[i, 1],
+                  color='red',
+                  alpha=0.5,
+                  head_width=0.02)
+        plt.annotate(txt,
+                     (y_loadings[i, 0], y_loadings[i, 1]),
+                     color='red',
+                     fontsize=10,
+                     weight='bold')
+
+    plt.axhline(0, color='gray', linestyle='--', lw=1)
+    plt.axvline(0, color='gray', linestyle='--', lw=1)
+    plt.xlabel('Component 1')
+    plt.ylabel('Component 2')
+    plt.title('PLS-R Biplot: Molecular vs Phenotype', fontsize=14)
+    plt.legend()
+    plt.grid(alpha=0.2)
+    plt.show()
+
+
+# ==========================================
+# 2️⃣ HEATMAP
+# ==========================================
+def plot_vip_heatmap(X_df, Y_df, vip_df, top_n=10):
+
+    top_features = vip_df.head(top_n)['Feature'].values
+
+    combined_data = pd.concat([X_df[top_features], Y_df], axis=1)
+
+    corr_matrix = combined_data.corr(method='spearman')
+
+    subset_corr = corr_matrix.loc[top_features, Y_df.columns]
+
+    plt.figure(figsize=(14, 8))
+    sns.heatmap(subset_corr,
+                annot=True,
+                cmap='RdBu_r',
+                center=0,
+                fmt='.2f',
+                linewidths=0.5)
+
+    plt.title(f'Heatmap: Top {top_n} Molecular vs Phenotype',
+              fontsize=14)
+    plt.ylabel('Top Molecular Drivers')
+    plt.xlabel('Phenotype Outcomes')
+    plt.show()
+
+
+# ==========================================
+# 3️⃣ RUN PLS FROM TOGGLE
+# ==========================================
+def run_pls_from_selection(selected_X, selected_Y, top_n):
+
+    if len(selected_X) == 0 or len(selected_Y) == 0:
+        print("⚠ Pilih minimal 1 X dan 1 Y")
+        return
+
+    X_df = df[selected_X].copy()
+    Y_df = df[selected_Y].copy()
+
+    # Handle missing
+    X_df = X_df.fillna(X_df.median())
+    Y_df = Y_df.fillna(Y_df.median())
+
+    # Scaling wajib untuk PLS
+    scaler_x = StandardScaler()
+    scaler_y = StandardScaler()
+
+    X_scaled = scaler_x.fit_transform(X_df)
+    Y_scaled = scaler_y.fit_transform(Y_df)
+
+    # Tentukan komponen maksimal 2 untuk biplot
+    max_comp = min(2, len(selected_X))
+    pls = PLSRegression(n_components=max_comp)
+    pls.fit(X_scaled, Y_scaled)
+
+    # ======================
+    # VIP Calculation
+    # ======================
+    def calculate_vip(model, X_df):
+        t, w, q = model.x_scores_, model.x_weights_, model.y_loadings_
+        p, h = w.shape
+        vips = np.zeros((p,))
+        s = np.diag(t.T @ t @ q.T @ q)
+
+        for i in range(p):
+            weight = np.array([
+                (w[i, j] / np.linalg.norm(w[:, j]))**2
+                for j in range(h)
+            ])
+            vips[i] = np.sqrt(p * (s @ weight) / np.sum(s))
+
+        return pd.DataFrame({
+            'Feature': X_df.columns,
+            'VIP': vips
+        }).sort_values('VIP', ascending=False)
+
+    vip_df = calculate_vip(pls, X_df)
+
+    # ======================
+    # Visualization
+    # ======================
+    plot_pls_biplot(pls, X_df, Y_df)
+    plot_vip_heatmap(X_df, Y_df, vip_df, top_n=top_n)
+
+    print("\nTop Predictors (VIP > 1):")
+    print(vip_df[vip_df['VIP'] > 1])
+
+
+# ==========================================
+# 4️⃣ TOGGLE WIDGET
+# ==========================================
+numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
+
+X_selector = widgets.SelectMultiple(
+    options=numeric_cols,
+    description='X vars',
+    rows=10
+)
+
+Y_selector = widgets.SelectMultiple(
+    options=numeric_cols,
+    description='Y vars',
+    rows=6
+)
+
+topn_slider = widgets.IntSlider(
+    value=10,
+    min=3,
+    max=20,
+    step=1,
+    description='Top N VIP'
+)
+
+run_button = widgets.Button(description="Run PLS 🔥")
+
+def on_button_clicked(b):
+    run_pls_from_selection(
+        list(X_selector.value),
+        list(Y_selector.value),
+        topn_slider.value
+    )
+
+run_button.on_click(on_button_clicked)
+
+display(X_selector, Y_selector, topn_slider, run_button)

@@ -1,0 +1,177 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import ipywidgets as widgets
+from IPython.display import display
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import LeaveOneOut, cross_val_predict
+from sklearn.metrics import r2_score, mean_squared_error
+
+# ==========================================
+# 1. LOAD DATA (Change files name accordingly)
+# ==========================================
+df = pd.read_csv('data_pls.csv', sep=';')
+df.columns = df.columns.str.strip()
+
+all_numeric_cols = df.select_dtypes(include=np.number).columns.tolist()
+groups = df['Group']
+
+# ==========================================
+# 2. MAIN FUNCTION
+# ==========================================
+def run_pls(selected_X, selected_Y):
+
+    if len(selected_X) == 0 or len(selected_Y) == 0:
+        print("⚠ Pilih minimal 1 X dan 1 Y")
+        return
+
+    X_df = df[selected_X].fillna(df[selected_X].median())
+    Y_df = df[selected_Y].fillna(df[selected_Y].median())
+
+    scaler_x, scaler_y = StandardScaler(), StandardScaler()
+    X_scaled = scaler_x.fit_transform(X_df)
+    Y_scaled = scaler_y.fit_transform(Y_df)
+
+    # ==========================================
+    # LOOCV – Find the best component
+    # ==========================================
+    loo = LeaveOneOut()
+    q2_scores = []
+
+    max_comp = min(6, X_scaled.shape[1])
+
+    for n in range(1, max_comp + 1):
+        pls_cv = PLSRegression(n_components=n)
+        y_cv = cross_val_predict(pls_cv, X_scaled, Y_scaled, cv=loo)
+        q2_scores.append(r2_score(Y_scaled, y_cv))
+
+    best_n = np.argmax(q2_scores) + 1
+    best_q2 = q2_scores[best_n - 1]
+
+    # ==========================================
+    # FINAL MODEL
+    # ==========================================
+    pls = PLSRegression(n_components=best_n)
+    pls.fit(X_scaled, Y_scaled)
+
+    Y_pred = pls.predict(X_scaled)
+
+    r2_fit = r2_score(Y_scaled, Y_pred)
+    rmse = np.sqrt(mean_squared_error(Y_scaled, Y_pred))
+
+    print("\n====================================")
+    print(f"Selected X: {selected_X}")
+    print(f"Selected Y: {selected_Y}")
+    print(f"Optimal Components: {best_n}")
+    print(f"Q2 (LOOCV): {best_q2:.4f}")
+    print(f"R2 (Goodness of Fit): {r2_fit:.4f}")
+    print(f"RMSE (Scaled): {rmse:.4f}")
+
+    # ==========================================
+    # PERMUTATION TEST (500x)
+    # ==========================================
+    print("\nRunning permutation test (500x)...")
+
+    perm_q2 = []
+
+    for _ in range(500):
+        idx = np.random.permutation(len(Y_scaled))
+        Y_perm = Y_scaled[idx, :]
+
+        y_cv_perm = cross_val_predict(
+            PLSRegression(n_components=best_n),
+            X_scaled,
+            Y_perm,
+            cv=loo
+        )
+
+        perm_q2.append(r2_score(Y_perm, y_cv_perm))
+
+    perm_q2 = np.array(perm_q2)
+    p_value = np.mean(perm_q2 >= best_q2)
+
+    print(f"Permutation p-value: {p_value:.4f}")
+    print("====================================")
+
+    # ==========================================
+    # VIP
+    # ==========================================
+    def calculate_vip(model, X_df):
+        t, w, q = model.x_scores_, model.x_weights_, model.y_loadings_
+        p, h = w.shape
+        vips = np.zeros((p,))
+        s = np.diag(t.T @ t @ q.T @ q)
+
+        for i in range(p):
+            weight = np.array([(w[i, j] / np.linalg.norm(w[:, j]))**2 for j in range(h)])
+            vips[i] = np.sqrt(p * (s @ weight) / np.sum(s))
+
+        return pd.DataFrame({'Feature': X_df.columns, 'VIP': vips}).sort_values('VIP', ascending=False)
+
+    vip_df = calculate_vip(pls, X_df)
+
+    # ==========================================
+    # Visualization
+    # ==========================================
+    T_scores = pls.x_scores_
+
+    fig, ax = plt.subplots(1, 3, figsize=(20, 6))
+
+    # Score Plot
+    if best_n >= 2:
+        sns.scatterplot(
+            x=T_scores[:, 0],
+            y=T_scores[:, 1],
+            hue=groups,
+            style=groups,
+            s=120,
+            ax=ax[0],
+            palette='Set1'
+        )
+        ax[0].set_title("Score Plot (Comp 1 vs 2)")
+    else:
+        sns.stripplot(x=T_scores[:, 0], y=groups, ax=ax[0])
+        ax[0].set_title("Score Plot (1 Component)")
+
+    # VIP Plot
+    sns.barplot(data=vip_df, x='VIP', y='Feature', ax=ax[1], palette='viridis')
+    ax[1].axvline(1.0, color='red', linestyle='--')
+    ax[1].set_title("VIP Score")
+
+    # Permutation Distribution
+    sns.histplot(perm_q2, bins=30, kde=True, ax=ax[2])
+    ax[2].axvline(best_q2, color='red', linestyle='--')
+    ax[2].set_title("Permutation Q2 Distribution")
+
+    plt.tight_layout()
+    plt.show()
+
+    print("\nTop Predictors (VIP > 1):")
+    print(vip_df[vip_df['VIP'] > 1])
+
+
+# ==========================================
+# 3. WIDGETS (TOGGLE)
+# ==========================================
+X_selector = widgets.SelectMultiple(
+    options=all_numeric_cols,
+    description='X vars',
+    rows=10
+)
+
+Y_selector = widgets.SelectMultiple(
+    options=all_numeric_cols,
+    description='Y vars',
+    rows=6
+)
+
+button = widgets.Button(description="Run PLS 🔥")
+
+def on_button_clicked(b):
+    run_pls(list(X_selector.value), list(Y_selector.value))
+
+button.on_click(on_button_clicked)
+
+display(X_selector, Y_selector, button)
